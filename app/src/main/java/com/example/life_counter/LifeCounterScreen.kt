@@ -45,6 +45,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
@@ -403,6 +405,26 @@ private fun PlayerPanel(
                     .fillMaxWidth(),
             )
         }
+        // Hairline on the seam between the + and − zones, so the two tap areas
+        // are discoverable without a hard line cutting through the life total:
+        // the gradient fades to fully transparent across the middle third.
+        val seamColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.18f)
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to Color.Transparent,
+                        0.12f to seamColor,
+                        0.34f to Color.Transparent,
+                        0.66f to Color.Transparent,
+                        0.88f to seamColor,
+                        1.0f to Color.Transparent,
+                    )
+                ),
+        )
         // The life total is centered in the panel.
         val lifeText = player.life.toString()
         val factor = when (lifeText.length) {
