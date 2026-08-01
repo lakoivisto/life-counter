@@ -63,6 +63,10 @@ private const val TAP_STEP = 1
 private const val HOLD_STEP = 5
 private const val HOLD_REPEAT_INTERVAL_MS = 500L
 
+// How far the +/− glyph sits in from its zone's outer edge. Purely cosmetic —
+// the whole half stays tappable regardless of where its label is drawn.
+private val ZONE_LABEL_INSET = 42.dp
+
 @Composable
 fun LifeCounterScreen(
     state: GameState,
@@ -385,44 +389,58 @@ private fun PlayerPanel(
 ) {
     BoxWithConstraints(modifier = modifier) {
         val panelWidth = maxWidth
-        Column(modifier = Modifier.fillMaxSize()) {
-            AdjustZone(
-                label = "+",
-                direction = +1,
-                onAdjust = onAdjust,
-                contentAlignment = Alignment.TopCenter,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            )
-            AdjustZone(
-                label = "−",
-                direction = -1,
-                onAdjust = onAdjust,
-                contentAlignment = Alignment.BottomCenter,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            )
+        // The panel is composed upright and then turned by `rotatedFit` in
+        // landscape, so its local axes are rotated a quarter turn on screen:
+        // local left/right becomes screen up/down. Splitting the zones with a
+        // Row there therefore keeps + and − physically above/below each other
+        // for the player, with the first child ("+") landing on their far side
+        // in both panels (they are rotated 90° in opposite directions).
+        // `weight` only exists on Row/ColumnScope, so the zones are declared
+        // inside each branch; the halves take a plain Modifier here.
+        val plusAlignment =
+            if (isLandscape) Alignment.CenterStart else Alignment.TopCenter
+        val minusAlignment =
+            if (isLandscape) Alignment.CenterEnd else Alignment.BottomCenter
+        if (isLandscape) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                AdjustZone("+", +1, onAdjust, plusAlignment, Modifier.weight(1f).fillMaxHeight(), isLandscape = true)
+                AdjustZone("−", -1, onAdjust, minusAlignment, Modifier.weight(1f).fillMaxHeight(), isLandscape = true)
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                AdjustZone("+", +1, onAdjust, plusAlignment, Modifier.weight(1f).fillMaxWidth())
+                AdjustZone("−", -1, onAdjust, minusAlignment, Modifier.weight(1f).fillMaxWidth())
+            }
         }
         // Hairline on the seam between the + and − zones, so the two tap areas
         // are discoverable without a hard line cutting through the life total:
         // the gradient fades to fully transparent across the middle third.
-        val seamColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.18f)
+        // The seam runs along the same axis as the split, so it flips with it.
+        val seamColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.45f)
+        val seamStops = arrayOf(
+            0.0f to Color.Transparent,
+            0.12f to seamColor,
+            0.34f to Color.Transparent,
+            0.66f to Color.Transparent,
+            0.88f to seamColor,
+            1.0f to Color.Transparent,
+        )
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
-                .fillMaxWidth()
-                .height(1.dp)
+                .then(
+                    if (isLandscape) {
+                        Modifier.fillMaxHeight().width(2.dp)
+                    } else {
+                        Modifier.fillMaxWidth().height(2.dp)
+                    }
+                )
                 .background(
-                    Brush.horizontalGradient(
-                        0.0f to Color.Transparent,
-                        0.12f to seamColor,
-                        0.34f to Color.Transparent,
-                        0.66f to Color.Transparent,
-                        0.88f to seamColor,
-                        1.0f to Color.Transparent,
-                    )
+                    if (isLandscape) {
+                        Brush.verticalGradient(*seamStops)
+                    } else {
+                        Brush.horizontalGradient(*seamStops)
+                    }
                 ),
         )
         // The life total is centered in the panel.
@@ -484,6 +502,7 @@ private fun AdjustZone(
     onAdjust: (Int) -> Unit,
     contentAlignment: Alignment,
     modifier: Modifier = Modifier,
+    isLandscape: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     Box(
@@ -510,11 +529,16 @@ private fun AdjustZone(
         },
         contentAlignment = contentAlignment,
     ) {
+        // Un-rotate the glyph against the panel's quarter turn — a "−" left
+        // lying on its side reads as a vertical bar, not a minus.
         Text(
             text = label,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.35f),
             fontSize = 44.sp,
-            modifier = Modifier.padding(vertical = 20.dp),
+            modifier = Modifier
+                .padding(if (isLandscape) ZONE_LABEL_INSET else 0.dp)
+                .rotate(if (isLandscape) -90f else 0f)
+                .padding(vertical = if (isLandscape) 0.dp else ZONE_LABEL_INSET),
         )
     }
 }
