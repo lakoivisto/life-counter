@@ -4,16 +4,45 @@ package com.example.life_counter
 enum class CrLevel { CHAPTER, SECTION, RULE, TEXT }
 
 /**
+ * How an unnumbered (TEXT) line should be presented. The published .txt files
+ * have no markup, so these are recovered from patterns in the text at parse
+ * time — see [CrDocument.parse].
+ */
+enum class CrStyle {
+    PLAIN,
+    /** An example ("Example: …", or an item under an "Examples:" label). */
+    EXAMPLE,
+    /** A boxed aside with a [CrEntry.label]: "Note", or the PPG's "Philosophy". */
+    CALLOUT,
+    /** A short unnumbered heading ("Procedure and Penalty", a glossary term). */
+    SUBHEADING,
+    /** A table rebuilt from one-cell-per-line text; see [CrEntry.table]. */
+    TABLE,
+}
+
+/**
+ * A table: a header row plus body rows. A body row with a single cell is a
+ * group heading spanning the table ("Gameplay Infractions").
+ */
+data class CrTable(val header: List<String>, val rows: List<List<String>>)
+
+/**
  * One line of the Comprehensive Rules. A numbered line carries its reference
  * ("1.0.2a") and level; prose, examples, and glossary lines have no reference
- * and are TEXT.
+ * and are TEXT, with a [style] saying how to present them.
  */
 data class CrEntry(
     val reference: String?,
     val text: String,
     val level: CrLevel,
+    val style: CrStyle = CrStyle.PLAIN,
+    /** Callout title ("Note", "Philosophy"); null for other styles. */
+    val label: String? = null,
+    /** A list item — shown with a bullet and hanging indent. */
+    val bullet: Boolean = false,
+    val table: CrTable? = null,
 ) {
-    val isExample: Boolean get() = text.startsWith("Example:")
+    val isExample: Boolean get() = style == CrStyle.EXAMPLE
 }
 
 /** The outcome of a smart search over the document. */
@@ -29,6 +58,9 @@ sealed interface CrSearchResult {
 }
 
 data class CrHit(val index: Int, val entry: CrEntry)
+
+/** Indices of the chapter and section heading an entry sits under; null before the first. */
+data class CrHeadings(val chapter: Int? = null, val section: Int? = null)
 
 /**
  * The full Comprehensive Rules, parsed once from the bundled/cached text into an
@@ -53,6 +85,46 @@ class CrDocument(val entries: List<CrEntry>) {
             null
         }
     }
+
+    /** Characters in the longest rule reference ("8.3.48a" → 7); sizes the reference column. */
+    val longestRuleReference: Int =
+        entries.filter { it.level == CrLevel.RULE }.maxOfOrNull { it.reference.orEmpty().length } ?: 0
+
+    // For each entry: is it unnumbered text that belongs to a numbered rule (an
+    // example or note under 1.0.2a), rather than prose under a heading (the
+    // Preface, the Glossary, most of the TRP/PPG)? `runningFold` is like JS
+    // `reduce`, but keeps every intermediate result — here "the level of the
+    // nearest entry above that isn't plain text".
+    private val underRule: List<Boolean> = entries
+        .runningFold(null as CrLevel?) { last, entry -> if (entry.level == CrLevel.TEXT) last else entry.level }
+        .drop(1)
+        .mapIndexed { i, owner -> entries[i].level == CrLevel.TEXT && owner == CrLevel.RULE }
+
+    /** Whether entry [index] is text belonging to a numbered rule; it lines up with the rule's text. */
+    fun isUnderRule(index: Int): Boolean = underRule.getOrElse(index) { false }
+
+    // For each entry: the chapter and section it falls under. Same `runningFold`
+    // idea — carry "the current headings" down the list, updating at each heading.
+    // A new chapter clears the section (2.3 doesn't belong to chapter 3).
+    // `withIndex()` is like JS `Array.entries()`: (index, value) pairs, destructured
+    // right in the lambda parameters.
+    private val headings: List<CrHeadings> = entries
+        .withIndex()
+        .runningFold(CrHeadings()) { current, (i, entry) ->
+            when (entry.level) {
+                CrLevel.CHAPTER -> CrHeadings(chapter = i, section = null)
+                CrLevel.SECTION -> current.copy(section = i)
+                else -> current
+            }
+        }
+        .drop(1)
+
+    /** The chapter/section headings entry [index] falls under (a heading falls under itself). */
+    fun headingsAt(index: Int): CrHeadings = headings.getOrElse(index) { CrHeadings() }
+
+    /** Whether entry [index] is a chapter or section heading. */
+    fun isHeading(index: Int): Boolean =
+        entries.getOrNull(index)?.level.let { it == CrLevel.CHAPTER || it == CrLevel.SECTION }
 
     fun indexOfReference(reference: String): Int? = refToIndex[reference]
 
@@ -93,6 +165,8 @@ class CrDocument(val entries: List<CrEntry>) {
             val entry = entries[i]
             val ref = entry.reference
             when {
+                // An unnumbered heading ("Glossary", "Appendix") ends the rule.
+                entry.level == CrLevel.CHAPTER || entry.level == CrLevel.SECTION -> return block
                 // Prose/examples attach to the current rule.
                 ref == null -> block += entry
                 // A descendant: the reference then a letter or deeper dot ("1.3.2"
@@ -116,9 +190,11 @@ class CrDocument(val entries: List<CrEntry>) {
     fun search(query: String, glossary: RulesGlossary? = null): CrSearchResult {
         val q = query.trim()
         if (q.isEmpty()) return CrSearchResult.Browse
+        // Let "a.1" find appendix section "A.1".
+        val asReference = q.replaceFirstChar { if (q.getOrNull(1) == '.') it.uppercaseChar() else it }
 
-        if (REFERENCE_QUERY.matches(q)) {
-            indexOfReference(q)?.let { return CrSearchResult.Jump(it, q) }
+        if (REFERENCE_QUERY.matches(asReference)) {
+            indexOfReference(asReference)?.let { return CrSearchResult.Jump(it, asReference) }
         }
 
         glossary?.lookup(q)?.reference?.let { reference ->
@@ -132,40 +208,25 @@ class CrDocument(val entries: List<CrEntry>) {
     }
 
     companion object {
-        // A jump target: a bare chapter number ("2") or a dotted rule ("8.3.5a").
-        private val REFERENCE_QUERY = Regex("""\d+(?:\.\d+)*[a-z]?""")
-        // A numbered line: leading reference then the rest of the line.
-        private val NUMBERED = Regex("""^(\d+(?:\.\d+)*[a-z]?) (.*)$""")
+        // A jump target: a bare chapter number ("2"), a dotted rule ("8.3.5a"),
+        // or an appendix section ("A.1").
+        private val REFERENCE_QUERY = Regex(REFERENCE_PATTERN)
 
-        fun parse(crText: String): CrDocument {
-            val entries = mutableListOf<CrEntry>()
-            for (line in crText.lineSequence()) {
-                if (line.isBlank()) continue
-                val match = NUMBERED.matchEntire(line)
-                if (match == null) {
-                    entries += CrEntry(null, line, CrLevel.TEXT)
-                    continue
-                }
-                val reference = match.groupValues[1]
-                val body = match.groupValues[2]
-                val dots = reference.trimEnd { it.isLetter() }.count { it == '.' }
-                when {
-                    dots >= 2 -> entries += CrEntry(reference, body, CrLevel.RULE)
-                    dots == 1 -> entries += CrEntry(reference, body, CrLevel.SECTION)
-                    // A bare number is only a chapter heading if it reads like one;
-                    // otherwise it's prose that merely starts with a digit.
-                    looksLikeHeading(body) -> entries += CrEntry(reference, body, CrLevel.CHAPTER)
-                    else -> entries += CrEntry(null, line, CrLevel.TEXT)
-                }
-            }
-            return CrDocument(entries)
-        }
+        // Web-page markup that leaked into the published .txt files (seen in the
+        // Nov 2026 Penalty Guidelines): a Markdown link around a reference,
+        // `[[3.5]](https://…)`, wrapped in an HTML superscript `<sup>…</sup>`,
+        // sometimes also in parentheses. Each is reduced to the documents'
+        // normal inline style, `[3.5]`, which CrText already makes tappable.
+        private val MARKDOWN_REFERENCE_LINK = Regex("""\[(\[[^\]\n]+])]\(https?://[^)\s]*\)""")
+        private val PARENTHESIZED_SUP_REFERENCE = Regex("""\(<sup>(\[[^\]\n]+])</sup>\)""")
+        private val SUP_REFERENCE = Regex("""<sup>(\[[^\]\n]+])</sup>""")
 
-        private fun looksLikeHeading(text: String): Boolean =
-            text.isNotEmpty() &&
-                text.first().isUpperCase() &&
-                !text.endsWith('.') &&
-                text.length <= 40 &&
-                text.split(' ').size <= 6
+        internal fun stripWebMarkup(line: String): String = line
+            .replace(MARKDOWN_REFERENCE_LINK, "$1")
+            .replace(PARENTHESIZED_SUP_REFERENCE, "$1")
+            .replace(SUP_REFERENCE, "$1")
+
+        /** Parse a rules document's text; see [CrParser] for the format quirks. */
+        fun parse(crText: String): CrDocument = CrDocument(CrParser(crText).parse())
     }
 }

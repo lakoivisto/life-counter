@@ -22,6 +22,9 @@ data class GameState(
     val player1: PlayerState = PlayerState(),
     val player2: PlayerState = PlayerState(),
     val history: List<LifeChange> = emptyList(),
+    // What both players started this game at (40 or 20, chosen on reset) —
+    // the top line of the history "sheet".
+    val startingLife: Int = STARTING_LIFE,
     val elapsedSeconds: Int = 0,
     val isTimerRunning: Boolean = false,
 ) {

@@ -24,6 +24,71 @@ class CrDocumentTest {
     private val doc = CrDocument.parse(sample)
 
     @Test
+    fun `strips leaked web markup around references`() {
+        // Verbatim shapes from the Nov 2026 Penalty Guidelines.
+        assertEquals(
+            "it is considered a Card-Pool Contents Error [3.5].",
+            CrDocument.stripWebMarkup(
+                "it is considered a Card-Pool Contents Error " +
+                    "(<sup>[[3.5]](https://rules.fabtcg.com/en/ppg/03-tournament-infractions/#ppg3.5)</sup>).",
+            ),
+        )
+        assertEquals(
+            "it is considered Cheating.[4.2]",
+            CrDocument.stripWebMarkup(
+                "it is considered Cheating.<sup>[[4.2]](https://rules.fabtcg.com/en/ppg/04-conduct-infractions/#ppg4.2)</sup>",
+            ),
+        )
+        // Ordinary text is untouched.
+        val plain = "considered Bribery.[4.5] (see the Tournament Rules)"
+        assertEquals(plain, CrDocument.stripWebMarkup(plain))
+    }
+
+    @Test
+    fun `text under a rule is indented with it, text under a heading is not`() {
+        val d = CrDocument.parse(
+            """
+            Preface
+            Flesh and Blood is a game for two players.
+            1 Game Concepts
+            1.0 General
+            Prose under a section heading.
+            1.0.1 A rule.
+            Example: an example of the rule.
+            """.trimIndent(),
+        )
+        fun underRule(text: String) = d.isUnderRule(d.entries.indexOfFirst { it.text.startsWith(text) })
+        assertTrue(!underRule("Flesh and Blood"))
+        assertTrue(!underRule("Prose under"))
+        assertTrue(underRule("Example: an example"))
+        assertTrue(!underRule("A rule")) // the rule itself isn't "text under" anything
+    }
+
+    @Test
+    fun `each entry knows the chapter and section it falls under`() {
+        val d = CrDocument.parse(
+            """
+            Preface
+            Flesh and Blood is a game for two players.
+            1 Game Concepts
+            1.0 General
+            1.0.1 A rule.
+            2 Cards
+            Intro to cards.
+            2.0 General
+            2.0.1 Another rule.
+            """.trimIndent(),
+        )
+        fun at(text: String) = d.headingsAt(d.entries.indexOfFirst { it.text.startsWith(text) })
+        fun indexOf(text: String) = d.entries.indexOfFirst { it.text == text }
+        assertEquals(CrHeadings(indexOf("Preface"), null), at("Flesh and Blood"))
+        assertEquals(CrHeadings(indexOf("Game Concepts"), d.entries.indexOfFirst { it.reference == "1.0" }), at("A rule"))
+        // A new chapter clears the previous chapter's section.
+        assertEquals(CrHeadings(indexOf("Cards"), null), at("Intro to cards"))
+        assertEquals(CrHeadings(indexOf("Cards"), d.entries.indexOfFirst { it.reference == "2.0" }), at("Another rule"))
+    }
+
+    @Test
     fun `assigns levels from the reference shape`() {
         fun entry(ref: String) = doc.entries.first { it.reference == ref }
         assertEquals(CrLevel.CHAPTER, entry("1").level)

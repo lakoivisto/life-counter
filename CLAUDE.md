@@ -9,10 +9,10 @@ A two-player TCG (trading card game) life counter app for Android, written in Ko
 ### Feature requirements
 
 - Two players' life totals shown simultaneously (one screen half per player, top half rotated 180° so the opposing player reads it upright). Default starting life 40; RESET opens a confirmation dialog offering 40 (default) or 20.
-- Life adjustment buttons (+ / −): single tap changes by 1; press-and-hold changes by 5, then keeps repeating in increments of 5 while held.
-- History grouping: life changes to one player made in quick succession accumulate into a single history entry, committed 1s after the last change (debounce). While uncommitted, the pending delta (e.g. "−3") is shown in a smaller font above that player's life total; the life total itself always updates in real time.
+- Life adjustment zones (+ / −), each player's half split in two. Split is a choice in the RESET dialog: **left/right (default, − left / + right)** or top/bottom (+ far / − near); applies immediately, held in `rememberSaveable` (survives process death and non-rotation config changes; resets on app restart). Glyphs are full-white bold and sit near the middle bar (playtesters kept hitting the wrong zone with faint glyphs). Single tap changes by 1; press-and-hold changes by 5, then keeps repeating in increments of 5 while held.
+- History grouping: life changes to one player made in quick succession accumulate into a single history entry, committed 1s after the last change (debounce). While uncommitted, the pending delta (e.g. "−3") is shown in a smaller font to the left of that player's life total, vertically centred on it (auto-shrinks when space is tight, e.g. three-digit totals); the life total itself always updates in real time.
 - Round timer (counts up, tap to pause/resume). Auto-starts on the first life change — but a manual pause is sticky: only a manual resume (or reset) restarts it.
-- History log of all (grouped) life changes (how much, resulting total), timestamped with **round-timer time** (mm:ss into the round), not wall-clock time; shown as two columns labelled TOP / BOTTOM (matching the screen halves).
+- History log of all (grouped) life changes (how much, resulting total), timestamped with **round-timer time** (mm:ss into the round), not wall-clock time; shown as one shared timeline read top to bottom like a paper scoresheet (oldest first, opens scrolled to the newest), each entry in its player's column (YOU / OPPONENT) with the round time in the middle. First line is START with the starting life (`GameState.startingLife`); each entry shows the resulting total big with the change small beside it (red loss / green gain); totals sit in the same position on every line (centred, tabular digits), the change hangs to their right. No undo (tried and dropped by the user).
 
 ## Teaching Mode
 
@@ -36,7 +36,9 @@ Single-activity Jetpack Compose app, MVVM:
 
 Android SDK is at `~/Android/Sdk` (platforms 35/36.1/37, build-tools up to 37.0.0, emulator, platform-tools). `ANDROID_HOME` is **not** set — either export it or keep `sdk.dir` in `local.properties` (never commit that file).
 
-**JDK:** system default is JDK 26, but the build is pinned to JDK 21 via `gradle/gradle-daemon-jvm.properties` (Gradle daemon JVM criteria) — plain `./gradlew` works, no `JAVA_HOME` override needed. JDK 21 lives at `/usr/lib/jvm/java-21-openjdk`.
+**JDK (macOS):** no system Java; use Android Studio's bundled JBR: `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`. SDK there is `~/Library/Android/sdk`.
+
+**JDK (Linux):** system default is JDK 26, but the build is pinned to JDK 21 via `gradle/gradle-daemon-jvm.properties` (Gradle daemon JVM criteria) — plain `./gradlew` works, no `JAVA_HOME` override needed. JDK 21 lives at `/usr/lib/jvm/java-21-openjdk`.
 
 No system Gradle is installed — always use the wrapper (`./gradlew`).
 
@@ -64,5 +66,6 @@ Progress:
 - [x] Step 4 — two-player counter UI, tap ±1 (OLED-black theme, opponent half rotated 180°, +/− tap zones per half, middle bar with timer placeholder + history/reset buttons, keep-screen-on flag)
 - [x] Step 5 — press-and-hold ±5 repeat via coroutine (`detectTapGestures`/`onPress` in `AdjustZone`) + debounced history grouping (`PlayerState.pendingDelta`, per-player commit `Job` in ViewModel, virtual-time tests)
 - [x] Step 6 — round timer (counts up; tap the clock to pause/resume, dims while paused; `timerJob` coroutine in ViewModel). Gotcha learned: virtual-time tests must pause the timer before finishing, or `runTest` never drains the task queue and the test hangs.
-- [x] Step 7 — history log (full-screen overlay via local `remember` state, `LazyColumn`, newest first; tap anywhere or CLOSE to dismiss)
+- [x] Step 7 — history log (full-screen overlay via local `remember` state, `LazyColumn`; since reworked into one shared oldest-first timeline that opens scrolled to the newest entry; tap anywhere or CLOSE to dismiss)
 - [x] Step 8 — FAB card search-as-you-type (Flow showcase). Networking added: Ktor client (CIO) + `kotlinx.serialization` (plugin + json) + Coil 3 (`coil-network-ktor3`) for images; INTERNET permission. New `CardSearchViewModel` builds a declarative Flow pipeline (`MutableStateFlow` query → `debounce`/`distinctUntilChanged`/`flatMapLatest` → `stateIn`) against the GoAgain API (`api.goagain.dev/v1/cards`), deliberately contrasting the ViewModel's older imperative `scheduleCommit` debounce. `SearchUiState` sealed interface; `CardSearchOverlay` mirrors the history overlay; SEARCH button in `MiddleBar`. 5 virtual-time tests (incl. proving `flatMapLatest` cancels a stale in-flight search via a fake repo). **Gotcha learned:** AGP 9.2.1's built-in Kotlin compiler is 2.2.0 (reads class metadata only up to language version 2.3) — the newest Ktor/Coil/serialization (3.5.0 etc., compiled against Kotlin 2.4) fail with "incompatible version of Kotlin"; pin to Kotlin-2.1-era releases (Ktor 3.1.3, Coil 3.2.0, serialization-json 1.8.1). Find the offender with `./gradlew :app:dependencyInsight --dependency kotlin-stdlib --configuration debugCompileClasspath`.
+- [x] Step 9 — playtest fixes: full-white bold +/− glyphs moved toward the middle bar; `ZoneSplit` enum (LEFT_RIGHT default / TOP_BOTTOM) chosen via segmented buttons in the reset dialog. Landscape panels simplified to plain `rotate(0/180)` so `PlayerPanel` always draws in the player's own frame (no more quarter-turn + counter-rotate).

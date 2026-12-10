@@ -78,6 +78,7 @@ class GameViewModel : ViewModel() {
         _state.value = GameState(
             player1 = PlayerState(life = startingLife),
             player2 = PlayerState(life = startingLife),
+            startingLife = startingLife,
         )
     }
 

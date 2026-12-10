@@ -222,6 +222,7 @@ class GameViewModelTest {
         val state = viewModel.state.value
         assertEquals(20, state.player1.life)
         assertEquals(20, state.player2.life)
+        assertEquals(20, state.startingLife)
         assertTrue(state.history.isEmpty())
     }
 }
