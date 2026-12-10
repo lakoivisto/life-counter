@@ -38,3 +38,7 @@ Single-activity MVVM Compose app:
 - Rules reference is offline-first: `CrRepository` serves cache → bundle and only adopts a network update that still parses to a valid document; `CrProvider` memoizes each parsed doc and refreshes once per launch. `CrDocument` parses the text into structured, searchable entries.
 
 Press-and-hold repeat and the round timer are driven by coroutines in the ViewModel layer.
+
+## Disclaimer
+
+This is an unofficial fan project, not affiliated with, endorsed by, or sponsored by Legend Story Studios. Flesh and Blood™, its card images, game symbols and rules documents are trademarks and/or copyright of Legend Story Studios, and are used here for non-commercial fan purposes only. Card data and images are provided by the GoAgain API.
